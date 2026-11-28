@@ -1,0 +1,16 @@
+{
+  "name": "securechat-ultra-pro-made-by-suraj",
+  "version": "2.1.0",
+  "description": "End-to-End Encrypted Chat, Voice Notes, Photo/Video Sharing & WebRTC Calls - Made by Suraj",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "pg": "^8.11.5",
+    "socket.io": "^4.7.5"
+  }
+}

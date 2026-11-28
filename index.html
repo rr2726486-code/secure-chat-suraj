@@ -1,0 +1,1143 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SecureChat Ultra | Made by Suraj</title>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tweetnacl/1.0.3/nacl-fast.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tweetnacl-util/0.15.1/nacl-util.min.js"></script>
+  <style>
+    :root {
+      --primary: #075e54;
+      --primary-dark: #04423b;
+      --accent: #128c7e;
+      --neon-green: #25d366;
+      --bg-chat: #efeae2;
+      --msg-me: #d9fdd3;
+      --msg-other: #ffffff;
+      --text-main: #111b21;
+      --text-muted: #667781;
+      --danger: #ea4335;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    body {
+      background: linear-gradient(135deg, #0b141a 0%, #112d29 100%);
+      height: 100dvh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+    }
+
+    .app-shell {
+      width: 100%;
+      max-width: 480px;
+      height: 100dvh;
+      background: var(--bg-chat);
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* ================= PREMIUM LOGIN PAGE ================= */
+    #login-screen {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at top right, #128c7e 0%, #075e54 45%, #061c1a 100%);
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 28px 24px 20px;
+      color: #fff;
+      overflow-y: auto;
+    }
+
+    .login-top {
+      text-align: center;
+      margin-top: 12px;
+    }
+
+    .app-logo-circle {
+      width: 74px;
+      height: 74px;
+      margin: 0 auto 14px;
+      border-radius: 24px;
+      background: linear-gradient(135deg, #25d366, #128c7e);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 10px 25px rgba(37, 211, 102, 0.35);
+      font-size: 34px;
+    }
+
+    .login-top h1 {
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: -0.5px;
+      margin-bottom: 6px;
+    }
+
+    .login-top p {
+      font-size: 13.5px;
+      color: #cde8e4;
+      line-height: 1.4;
+    }
+
+    .login-card {
+      background: rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 22px;
+      padding: 22px 20px;
+      margin: 18px 0;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+    }
+
+    .input-box {
+      margin-bottom: 16px;
+    }
+
+    .input-box label {
+      display: block;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: #a7f3d0;
+      margin-bottom: 6px;
+    }
+
+    .input-wrapper {
+      display: flex;
+      align-items: center;
+      background: rgba(0, 0, 0, 0.28);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 12px;
+      padding: 0 12px;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+
+    .input-wrapper:focus-within {
+      border-color: var(--neon-green);
+      box-shadow: 0 0 0 3px rgba(37, 211, 102, 0.2);
+    }
+
+    .input-wrapper span {
+      font-size: 16px;
+      margin-right: 10px;
+    }
+
+    .input-wrapper input {
+      width: 100%;
+      background: transparent;
+      border: none;
+      color: #ffffff;
+      padding: 13px 0;
+      font-size: 15px;
+      outline: none;
+    }
+
+    .input-wrapper input::placeholder {
+      color: rgba(255, 255, 255, 0.55);
+    }
+
+    .btn-login {
+      width: 100%;
+      padding: 15px;
+      border: none;
+      border-radius: 14px;
+      background: linear-gradient(90deg, #25d366 0%, #1ebe5d 100%);
+      color: #042f2a;
+      font-size: 16px;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: 0 6px 20px rgba(37, 211, 102, 0.35);
+      transition: transform 0.15s;
+      margin-top: 6px;
+    }
+
+    .btn-login:active {
+      transform: scale(0.98);
+    }
+
+    .feature-pills {
+      display: flex;
+      justify-content: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 14px;
+    }
+
+    .pill {
+      font-size: 11px;
+      background: rgba(255, 255, 255, 0.12);
+      padding: 5px 10px;
+      border-radius: 20px;
+      color: #e0f2f1;
+    }
+
+    .login-footer {
+      text-align: center;
+      font-size: 13px;
+      font-weight: 700;
+      color: #80cbc4;
+      letter-spacing: 0.5px;
+    }
+
+    /* ================= CHAT HEADER ================= */
+    .chat-header {
+      background: var(--primary);
+      color: #fff;
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+      z-index: 10;
+    }
+
+    .user-info {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      overflow: hidden;
+    }
+
+    .avatar {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: var(--neon-green);
+      color: var(--primary-dark);
+      font-weight: 800;
+      font-size: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .user-meta h2 {
+      font-size: 15.5px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 155px;
+    }
+
+    .status-line {
+      font-size: 11.5px;
+      color: #d9fdd3;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--neon-green);
+    }
+
+    .status-dot.offline {
+      background: #ffb74d;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.14);
+      border: none;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 16px;
+    }
+
+    .icon-btn:active {
+      background: rgba(255, 255, 255, 0.28);
+    }
+
+    /* ================= MESSAGES AREA ================= */
+    .e2ee-notice {
+      background: #ffeecd;
+      color: #54656f;
+      font-size: 11px;
+      text-align: center;
+      padding: 6px 12px;
+      margin: 8px 12px 4px;
+      border-radius: 8px;
+    }
+
+    #messages-container {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      scroll-behavior: smooth;
+    }
+
+    .msg-row {
+      display: flex;
+      flex-direction: column;
+      max-width: 82%;
+      animation: popIn 0.18s ease-out;
+    }
+
+    @keyframes popIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .msg-row.me { align-self: flex-end; }
+    .msg-row.other { align-self: flex-start; }
+
+    .msg-bubble {
+      padding: 8px 11px;
+      border-radius: 12px;
+      font-size: 14.5px;
+      line-height: 1.4;
+      color: var(--text-main);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+      word-wrap: break-word;
+    }
+
+    .msg-row.me .msg-bubble {
+      background: var(--msg-me);
+      border-top-right-radius: 2px;
+    }
+
+    .msg-row.other .msg-bubble {
+      background: var(--msg-other);
+      border-top-left-radius: 2px;
+    }
+
+    .sender-label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+      margin-bottom: 3px;
+    }
+
+    .chat-media {
+      max-width: 100%;
+      max-height: 260px;
+      border-radius: 8px;
+      margin-top: 4px;
+      display: block;
+    }
+
+    .chat-audio {
+      width: 220px;
+      height: 38px;
+      margin-top: 4px;
+      display: block;
+    }
+
+    .msg-footer {
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 4px;
+      margin-top: 4px;
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+
+    #typing-indicator {
+      font-size: 12px;
+      color: var(--accent);
+      font-weight: 600;
+      padding: 0 16px 4px;
+      min-height: 18px;
+    }
+
+    /* ================= INPUT BAR & VOICE RECORDER ================= */
+    .chat-input-bar {
+      background: #f0f2f5;
+      padding: 8px 10px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .attach-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: none;
+      color: #54656f;
+      font-size: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .mic-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: none;
+      color: var(--primary);
+      font-size: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: all 0.2s;
+    }
+
+    .mic-btn.recording {
+      background: var(--danger);
+      color: #ffffff;
+      animation: pulseRec 1s infinite;
+    }
+
+    @keyframes pulseRec {
+      0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(234, 67, 53, 0.6); }
+      70% { transform: scale(1.08); box-shadow: 0 0 0 10px rgba(234, 67, 53, 0); }
+      100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(234, 67, 53, 0); }
+    }
+
+    .chat-input-bar input[type="text"] {
+      flex: 1;
+      background: #ffffff;
+      border: none;
+      padding: 11px 15px;
+      border-radius: 24px;
+      font-size: 15px;
+      outline: none;
+    }
+
+    .send-btn {
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .footer-credit {
+      text-align: center;
+      font-size: 11px;
+      color: #54656f;
+      background: #f0f2f5;
+      padding-bottom: 6px;
+      font-weight: 700;
+    }
+
+    /* ================= VIDEO / AUDIO CALL OVERLAY ================= */
+    #call-overlay {
+      position: absolute;
+      inset: 0;
+      background: #0b141a;
+      z-index: 100;
+      display: none;
+      flex-direction: column;
+      justify-content: space-between;
+      color: #fff;
+    }
+
+    .remote-video-wrap {
+      position: relative;
+      flex: 1;
+      width: 100%;
+      background: #111b21;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    #remoteVideo {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    #localVideo {
+      position: absolute;
+      bottom: 18px;
+      right: 16px;
+      width: 115px;
+      height: 160px;
+      border-radius: 14px;
+      object-fit: cover;
+      border: 2px solid var(--neon-green);
+      background: #000;
+      z-index: 5;
+    }
+
+    .call-info-banner {
+      position: absolute;
+      top: 30px;
+      left: 0;
+      right: 0;
+      text-align: center;
+      z-index: 5;
+      text-shadow: 0 2px 8px rgba(0,0,0,0.8);
+    }
+
+    .call-info-banner h3 {
+      font-size: 22px;
+      margin-bottom: 4px;
+    }
+
+    .call-info-banner p {
+      font-size: 14px;
+      color: #a7f3d0;
+    }
+
+    .call-controls {
+      background: rgba(11, 20, 26, 0.95);
+      padding: 20px;
+      display: flex;
+      justify-content: center;
+      gap: 22px;
+    }
+
+    .call-btn {
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      border: none;
+      font-size: 22px;
+      color: #fff;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .btn-mute { background: rgba(255, 255, 255, 0.18); }
+    .btn-end { background: var(--danger); }
+    .btn-accept { background: var(--neon-green); color: #042f2a; }
+
+    /* Incoming Call Popup */
+    #incoming-call-modal {
+      position: absolute;
+      top: 16px;
+      left: 14px;
+      right: 14px;
+      background: #111b21;
+      border: 1px solid var(--neon-green);
+      border-radius: 16px;
+      padding: 16px;
+      z-index: 120;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      color: #fff;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ================= PREMIUM LOGIN SCREEN ================= -->
+    <div id="login-screen">
+      <div class="login-top">
+        <div class="app-logo-circle">🔐</div>
+        <h1>SecureChat Ultra</h1>
+        <p>Private E2EE Chat, Voice Notes, Photo/Video Sharing &amp; HD Audio/Video Calls</p>
+      </div>
+
+      <div class="login-card">
+        <div class="input-box">
+          <label>Aapka Naam (Your Name)</label>
+          <div class="input-wrapper">
+            <span>👤</span>
+            <input type="text" id="usernameInput" placeholder="Apna naam likhein (e.g. Suraj)" />
+          </div>
+        </div>
+
+        <div class="input-box">
+          <label>Secret Room Code</label>
+          <div class="input-wrapper">
+            <span>🔑</span>
+            <input type="text" id="roomInput" value="SURAJ-VIP-786" placeholder="Secret code dalein" />
+          </div>
+        </div>
+
+        <div class="input-box">
+          <label>Server URL (Optional)</label>
+          <div class="input-wrapper">
+            <span>🌐</span>
+            <input type="text" id="serverInput" placeholder="Auto-connect (ya Render URL dalein)" />
+          </div>
+        </div>
+
+        <button class="btn-login" onclick="startChat()">Enter Private Room →</button>
+
+        <div class="feature-pills">
+          <span class="pill">🔒 E2EE Chat</span>
+          <span class="pill">🎙️ Voice Note</span>
+          <span class="pill">🖼️ Photo/Video</span>
+          <span class="pill">📞 Audio/Video Call</span>
+        </div>
+      </div>
+
+      <div class="login-footer">Made by Suraj</div>
+    </div>
+
+    <!-- ================= INCOMING CALL MODAL ================= -->
+    <div id="incoming-call-modal">
+      <div>
+        <strong id="callerNameText" style="font-size: 16px; display: block;">Incoming Call...</strong>
+        <span id="callTypeText" style="font-size: 12px; color: #a7f3d0;">Video Call</span>
+      </div>
+      <div style="display: flex; gap: 10px;">
+        <button class="call-btn btn-accept" style="width: 44px; height: 44px; font-size: 18px;" onclick="acceptIncomingCall()">📞</button>
+        <button class="call-btn btn-end" style="width: 44px; height: 44px; font-size: 18px;" onclick="rejectIncomingCall()">✖</button>
+      </div>
+    </div>
+
+    <!-- ================= ACTIVE CALL SCREEN ================= -->
+    <div id="call-overlay">
+      <div class="remote-video-wrap">
+        <div class="call-info-banner">
+          <h3 id="activeCallPeer">Connected</h3>
+          <p id="activeCallStatus">Connecting encrypted stream...</p>
+        </div>
+        <video id="remoteVideo" autoplay playsinline></video>
+        <video id="localVideo" autoplay muted playsinline></video>
+      </div>
+      <div class="call-controls">
+        <button class="call-btn btn-mute" id="muteBtn" onclick="toggleMute()">🎤</button>
+        <button class="call-btn btn-mute" id="camBtn" onclick="toggleCamera()">📷</button>
+        <button class="call-btn btn-end" onclick="endCall(true)">📵</button>
+      </div>
+    </div>
+
+    <!-- ================= CHAT HEADER ================= -->
+    <div class="chat-header">
+      <div class="user-info">
+        <div class="avatar" id="roomAvatar">S</div>
+        <div class="user-meta">
+          <h2 id="roomTitle">Secret Room</h2>
+          <div class="status-line">
+            <span class="status-dot offline" id="statusDot"></span>
+            <span id="statusText">Connecting...</span>
+          </div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button class="icon-btn" onclick="initiateCall(false)" title="Audio Call">📞</button>
+        <button class="icon-btn" onclick="initiateCall(true)" title="Video Call">📹</button>
+        <button class="icon-btn" onclick="logoutChat()" title="Exit">🚪</button>
+      </div>
+    </div>
+
+    <!-- E2EE Notice -->
+    <div class="e2ee-notice">
+      🔐 Messages, Voice Notes, Photos &amp; Videos are End-to-End Encrypted. Made by Suraj.
+    </div>
+
+    <!-- Messages Feed -->
+    <div id="messages-container"></div>
+
+    <!-- Typing Indicator -->
+    <div id="typing-indicator"></div>
+
+    <!-- Input Box + Media + Voice Note Recorder -->
+    <div class="chat-input-bar">
+      <input type="file" id="mediaInput" accept="image/*,video/*" style="display: none;" onchange="handleMediaUpload(event)" />
+      <button class="attach-btn" onclick="document.getElementById('mediaInput').click()" title="Send Photo or Video">📎</button>
+      <input type="text" id="messageInput" placeholder="Message likhein..." oninput="handleTyping()" onkeypress="if(event.key==='Enter') sendMessage()" />
+      <button class="mic-btn" id="voiceRecBtn" onclick="toggleVoiceRecording()" title="Record Voice Note">🎙️</button>
+      <button class="send-btn" onclick="sendMessage()" title="Send">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/>
+        </svg>
+      </button>
+    </div>
+    <div class="footer-credit">Made by Suraj • E2EE Chat, Voice Note, Media &amp; WebRTC Calls</div>
+  </div>
+
+  <script>
+    let socket = null;
+    let currentUser = '';
+    let currentRoom = '';
+    let sharedRoomKey = null;
+    let typingTimeout = null;
+
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let isRecordingVoice = false;
+
+    let ringtoneInterval = null;
+    let audioCtx = null;
+
+    let peerConnection = null;
+    let localStream = null;
+    let incomingOfferData = null;
+    let isVideoCall = true;
+    let isMuted = false;
+    let isCamOff = false;
+
+    const rtcConfig = {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' }
+      ]
+    };
+
+    function playTone(freq, duration) {
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+      } catch (e) {}
+    }
+
+    function startRingtone() {
+      stopRingtone();
+      playTone(523.25, 0.35);
+      setTimeout(() => playTone(659.25, 0.45), 350);
+      ringtoneInterval = setInterval(() => {
+        playTone(523.25, 0.35);
+        setTimeout(() => playTone(659.25, 0.45), 350);
+      }, 2200);
+    }
+
+    function stopRingtone() {
+      if (ringtoneInterval) {
+        clearInterval(ringtoneInterval);
+        ringtoneInterval = null;
+      }
+    }
+
+    function deriveKeyFromRoom(roomCode) {
+      const encoder = new TextEncoder();
+      const data = encoder.encode(roomCode.trim().toLowerCase());
+      const hash = nacl.hash(data);
+      return hash.slice(0, 32);
+    }
+
+    function encryptText(plainText, key) {
+      const nonce = nacl.randomBytes(nacl.secretbox.nonceLength);
+      const messageUint8 = nacl.util.decodeUTF8(plainText);
+      const box = nacl.secretbox(messageUint8, nonce, key);
+      return {
+        ciphertext: nacl.util.encodeBase64(box),
+        nonce: nacl.util.encodeBase64(nonce)
+      };
+    }
+
+    function decryptText(ciphertextB64, nonceB64, key) {
+      try {
+        const box = nacl.util.decodeBase64(ciphertextB64);
+        const nonce = nacl.util.decodeBase64(nonceB64);
+        const decrypted = nacl.secretbox.open(box, nonce, key);
+        if (!decrypted) return "⚠️ [Wrong Room Key]";
+        return nacl.util.encodeUTF8(decrypted);
+      } catch (err) {
+        return "⚠️ [Encrypted Data]";
+      }
+    }
+
+    function formatTime(isoString) {
+      const d = isoString ? new Date(isoString) : new Date();
+      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function appendMessage(msgObj) {
+      const container = document.getElementById('messages-container');
+      const isMe = msgObj.sender === currentUser;
+      const decryptedRaw = decryptText(msgObj.ciphertext, msgObj.nonce, sharedRoomKey);
+
+      let payload = { type: 'text', content: decryptedRaw };
+      try {
+        const parsed = JSON.parse(decryptedRaw);
+        if (parsed && parsed.type) payload = parsed;
+      } catch (e) {}
+
+      const row = document.createElement('div');
+      row.className = 'msg-row ' + (isMe ? 'me' : 'other');
+
+      const bubble = document.createElement('div');
+      bubble.className = 'msg-bubble';
+
+      if (!isMe) {
+        const senderEl = document.createElement('div');
+        senderEl.className = 'sender-label';
+        senderEl.textContent = msgObj.sender;
+        bubble.appendChild(senderEl);
+      }
+
+      if (payload.type === 'image') {
+        const img = document.createElement('img');
+        img.src = payload.content;
+        img.className = 'chat-media';
+        bubble.appendChild(img);
+      } else if (payload.type === 'video') {
+        const vid = document.createElement('video');
+        vid.src = payload.content;
+        vid.controls = true;
+        vid.className = 'chat-media';
+        bubble.appendChild(vid);
+      } else if (payload.type === 'audio') {
+        const aud = document.createElement('audio');
+        aud.src = payload.content;
+        aud.controls = true;
+        aud.className = 'chat-audio';
+        bubble.appendChild(aud);
+      } else {
+        const textEl = document.createElement('div');
+        textEl.textContent = payload.content;
+        bubble.appendChild(textEl);
+      }
+
+      const footer = document.createElement('div');
+      footer.className = 'msg-footer';
+      footer.innerHTML = `<span>${formatTime(msgObj.created_at)}</span> <span>🔒</span>`;
+      bubble.appendChild(footer);
+
+      row.appendChild(bubble);
+      container.appendChild(row);
+      container.scrollTop = container.scrollHeight;
+    }
+
+    function startChat() {
+      const username = document.getElementById('usernameInput').value.trim();
+      const room = document.getElementById('roomInput').value.trim();
+      const customServer = document.getElementById('serverInput').value.trim();
+
+      if (!username || !room) {
+        alert('Kripya apna Naam aur Secret Room Code dono bharein!');
+        return;
+      }
+
+      currentUser = username;
+      currentRoom = room;
+      sharedRoomKey = deriveKeyFromRoom(room);
+
+      document.getElementById('roomTitle').textContent = room;
+      document.getElementById('roomAvatar').textContent = room.charAt(0).toUpperCase();
+      document.getElementById('login-screen').style.display = 'none';
+
+      const serverUrl = customServer || (window.location.origin.startsWith('http') ? window.location.origin : 'http://localhost:3000');
+      socket = io(serverUrl);
+
+      socket.on('connect', () => {
+        document.getElementById('statusDot').classList.remove('offline');
+        document.getElementById('statusText').textContent = 'Online • E2EE Active';
+        socket.emit('join_room', { roomId: currentRoom, username: currentUser });
+      });
+
+      socket.on('disconnect', () => {
+        document.getElementById('statusDot').classList.add('offline');
+        document.getElementById('statusText').textContent = 'Reconnecting...';
+      });
+
+      socket.on('load_history', (history) => {
+        const container = document.getElementById('messages-container');
+        container.innerHTML = '';
+        history.forEach(appendMessage);
+      });
+
+      socket.on('receive_message', (msgObj) => {
+        appendMessage(msgObj);
+        if (msgObj.sender !== currentUser) {
+          playTone(880, 0.15);
+        }
+      });
+
+      socket.on('user_typing', (data) => {
+        if (data.username !== currentUser) {
+          document.getElementById('typing-indicator').textContent = `${data.username} typing...`;
+          clearTimeout(typingTimeout);
+          typingTimeout = setTimeout(() => {
+            document.getElementById('typing-indicator').textContent = '';
+          }, 2000);
+        }
+      });
+
+      socket.on('call_offer', (data) => {
+        if (data.from === currentUser) return;
+        incomingOfferData = data;
+        document.getElementById('callerNameText').textContent = `${data.from} is calling...`;
+        document.getElementById('callTypeText').textContent = data.isVideo ? '📹 Encrypted Video Call' : '📞 Encrypted Audio Call';
+        document.getElementById('incoming-call-modal').style.display = 'flex';
+        startRingtone();
+      });
+
+      socket.on('call_answer', async (data) => {
+        stopRingtone();
+        if (peerConnection && data.answer) {
+          await peerConnection.setRemoteDescription(new RTCSessionDescription(data.answer));
+          document.getElementById('activeCallStatus').textContent = 'Connected • End-to-End Encrypted';
+        }
+      });
+
+      socket.on('ice_candidate', async (data) => {
+        if (peerConnection && data.candidate) {
+          try {
+            await peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate));
+          } catch (e) {}
+        }
+      });
+
+      socket.on('call_ended', () => {
+        stopRingtone();
+        endCall(false);
+      });
+    }
+
+    function sendEncryptedPayload(payloadObj) {
+      if (!socket) return;
+      const jsonStr = JSON.stringify(payloadObj);
+      const { ciphertext, nonce } = encryptText(jsonStr, sharedRoomKey);
+      socket.emit('send_message', {
+        roomId: currentRoom,
+        sender: currentUser,
+        ciphertext,
+        nonce
+      });
+    }
+
+    function sendMessage() {
+      const input = document.getElementById('messageInput');
+      const text = input.value.trim();
+      if (!text) return;
+      sendEncryptedPayload({ type: 'text', content: text });
+      input.value = '';
+    }
+
+    async function toggleVoiceRecording() {
+      const micBtn = document.getElementById('voiceRecBtn');
+      const msgInput = document.getElementById('messageInput');
+
+      if (!isRecordingVoice) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          mediaRecorder = new MediaRecorder(stream);
+          audioChunks = [];
+
+          mediaRecorder.ondataavailable = (e) => {
+            if (e.data.size > 0) audioChunks.push(e.data);
+          };
+
+          mediaRecorder.onstop = () => {
+            const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+            const reader = new FileReader();
+            reader.onload = function(e) {
+              sendEncryptedPayload({
+                type: 'audio',
+                content: e.target.result
+              });
+            };
+            reader.readAsDataURL(audioBlob);
+            stream.getTracks().forEach(t => t.stop());
+          };
+
+          mediaRecorder.start();
+          isRecordingVoice = true;
+          micBtn.classList.add('recording');
+          micBtn.textContent = '⏹️';
+          msgInput.placeholder = 'Recording voice... tap ⏹️ to send';
+        } catch (err) {
+          alert('Microphone permission allow karein: ' + err.message);
+        }
+      } else {
+        mediaRecorder.stop();
+        isRecordingVoice = false;
+        micBtn.classList.remove('recording');
+        micBtn.textContent = '🎙️';
+        msgInput.placeholder = 'Message likhein...';
+      }
+    }
+
+    function handleMediaUpload(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      if (file.size > 8 * 1024 * 1024) {
+        alert('File size 8MB se chhoti rakhein taaki fast encrypt ho sake.');
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const isVideo = file.type.startsWith('video/');
+        sendEncryptedPayload({
+          type: isVideo ? 'video' : 'image',
+          content: e.target.result
+        });
+      };
+      reader.readAsDataURL(file);
+      event.target.value = '';
+    }
+
+    function handleTyping() {
+      if (socket && currentRoom) {
+        socket.emit('typing', { roomId: currentRoom, username: currentUser });
+      }
+    }
+
+    async function setupMediaAndPeer(videoEnabled) {
+      isVideoCall = videoEnabled;
+      document.getElementById('call-overlay').style.display = 'flex';
+      document.getElementById('localVideo').style.display = videoEnabled ? 'block' : 'none';
+      document.getElementById('camBtn').style.display = videoEnabled ? 'flex' : 'none';
+
+      localStream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: videoEnabled
+      });
+      document.getElementById('localVideo').srcObject = localStream;
+
+      peerConnection = new RTCPeerConnection(rtcConfig);
+      localStream.getTracks().forEach(track => peerConnection.addTrack(track, localStream));
+
+      peerConnection.ontrack = (event) => {
+        document.getElementById('remoteVideo').srcObject = event.streams[0];
+        document.getElementById('activeCallStatus').textContent = 'Connected • Live';
+      };
+
+      peerConnection.onicecandidate = (event) => {
+        if (event.candidate) {
+          socket.emit('ice_candidate', {
+            roomId: currentRoom,
+            candidate: event.candidate
+          });
+        }
+      };
+    }
+
+    async function initiateCall(videoEnabled) {
+      try {
+        document.getElementById('activeCallPeer').textContent = currentRoom;
+        document.getElementById('activeCallStatus').textContent = videoEnabled ? 'Video Calling...' : 'Audio Calling...';
+        await setupMediaAndPeer(videoEnabled);
+
+        const offer = await peerConnection.createOffer();
+        await peerConnection.setLocalDescription(offer);
+
+        socket.emit('call_offer', {
+          roomId: currentRoom,
+          from: currentUser,
+          isVideo: videoEnabled,
+          offer: offer
+        });
+      } catch (err) {
+        alert('Camera/Microphone permission allow karein: ' + err.message);
+        endCall(false);
+      }
+    }
+
+    async function acceptIncomingCall() {
+      stopRingtone();
+      if (!incomingOfferData) return;
+      document.getElementById('incoming-call-modal').style.display = 'none';
+      document.getElementById('activeCallPeer').textContent = incomingOfferData.from;
+      document.getElementById('activeCallStatus').textContent = 'Connecting...';
+
+      try {
+        await setupMediaAndPeer(incomingOfferData.isVideo);
+        await peerConnection.setRemoteDescription(new RTCSessionDescription(incomingOfferData.offer));
+
+        const answer = await peerConnection.createAnswer();
+        await peerConnection.setLocalDescription(answer);
+
+        socket.emit('call_answer', {
+          roomId: currentRoom,
+          answer: answer
+        });
+      } catch (err) {
+        alert('Call connect karne me error: ' + err.message);
+        endCall(true);
+      }
+    }
+
+    function rejectIncomingCall() {
+      stopRingtone();
+      document.getElementById('incoming-call-modal').style.display = 'none';
+      incomingOfferData = null;
+      socket.emit('call_ended', { roomId: currentRoom });
+    }
+
+    function toggleMute() {
+      if (!localStream) return;
+      isMuted = !isMuted;
+      localStream.getAudioTracks().forEach(t => t.enabled = !isMuted);
+      document.getElementById('muteBtn').textContent = isMuted ? '🔇' : '🎤';
+    }
+
+    function toggleCamera() {
+      if (!localStream) return;
+      isCamOff = !isCamOff;
+      localStream.getVideoTracks().forEach(t => t.enabled = !isCamOff);
+      document.getElementById('camBtn').textContent = isCamOff ? '🚫' : '📷';
+    }
+
+    function endCall(notifyPeer) {
+      stopRingtone();
+      if (notifyPeer && socket) {
+        socket.emit('call_ended', { roomId: currentRoom });
+      }
+      if (localStream) {
+        localStream.getTracks().forEach(track => track.stop());
+        localStream = null;
+      }
+      if (peerConnection) {
+        peerConnection.close();
+        peerConnection = null;
+      }
+      document.getElementById('call-overlay').style.display = 'none';
+      document.getElementById('incoming-call-modal').style.display = 'none';
+      incomingOfferData = null;
+    }
+
+    function logoutChat() {
+      endCall(false);
+      if (socket) socket.disconnect();
+      document.getElementById('login-screen').style.display = 'flex';
+    }
+  </script>
+</body>
+</html>
