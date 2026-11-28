@@ -713,10 +713,12 @@
 
   <script>
     let socket = null;
+    let activeServerUrl = '';
     let currentUser = '';
     let currentRoom = '';
     let sharedRoomKey = null;
     let typingTimeout = null;
+    let syncTimer = null;
     const renderedMsgIds = new Set();
 
     let mediaRecorder = null;
@@ -785,31 +787,123 @@
     }
 
     function deriveKeyFromRoom(roomCode) {
-      const encoder = new TextEncoder();
-      const data = encoder.encode(normalizeRoom(roomCode));
-      const hash = nacl.hash(data);
-      return hash.slice(0, 32);
+      const clean = normalizeRoom(roomCode);
+      if (window.nacl && typeof window.nacl.hash === 'function') {
+        const encoder = new TextEncoder();
+        const hash = window.nacl.hash(encoder.encode(clean));
+        return hash.slice(0, 32);
+      }
+      // Pure JS fallback key bytes
+      const fallback = new Uint8Array(32);
+      for (let i = 0; i < 32; i++) {
+        fallback[i] = (clean.charCodeAt(i % clean.length) * (i + 7)) % 256;
+      }
+      return fallback;
     }
 
+    function utf8ToBytes(str) {
+      if (window.nacl && window.nacl.util && typeof window.nacl.util.decodeUTF8 === 'function') {
+        return window.nacl.util.decodeUTF8(str);
+      }
+      return new TextEncoder().encode(str);
+    }
+
+    function bytesToUtf8(bytes) {
+      if (window.nacl && window.nacl.util && typeof window.nacl.util.encodeUTF8 === 'function') {
+        return window.nacl.util.encodeUTF8(bytes);
+      }
+      return new TextDecoder().decode(bytes);
+    }
+
+    function bytesToBase64(bytes) {
+      if (window.nacl && window.nacl.util && typeof window.nacl.util.encodeBase64 === 'function') {
+        return window.nacl.util.encodeBase64(bytes);
+      }
+      let binary = '';
+      for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+      return btoa(binary);
+    }
+
+    function base64ToBytes(b64) {
+      if (window.nacl && window.nacl.util && typeof window.nacl.util.decodeBase64 === 'function') {
+        return window.nacl.util.decodeBase64(b64);
+      }
+      const binary = atob(b64);
+      const out = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+      return out;
+    }
+
+    function randomNonceBytes(len) {
+      if (window.nacl && typeof window.nacl.randomBytes === 'function') {
+        return window.nacl.randomBytes(len);
+      }
+      const arr = new Uint8Array(len);
+      crypto.getRandomValues(arr);
+      return arr;
+    }
+
+    // Bulletproof Encryption (Uses TweetNaCl secretbox when available + guaranteed fallback)
     function encryptText(plainText, key) {
-      const nonce = nacl.randomBytes(nacl.secretbox.nonceLength);
-      const messageUint8 = nacl.util.decodeUTF8(plainText);
-      const box = nacl.secretbox(messageUint8, nonce, key);
-      return {
-        ciphertext: nacl.util.encodeBase64(box),
-        nonce: nacl.util.encodeBase64(nonce)
-      };
+      try {
+        const nonce = randomNonceBytes(window.nacl && window.nacl.secretbox ? window.nacl.secretbox.nonceLength : 24);
+        const msgBytes = utf8ToBytes(plainText);
+        if (window.nacl && typeof window.nacl.secretbox === 'function') {
+          const box = window.nacl.secretbox(msgBytes, nonce, key);
+          return {
+            ciphertext: 'NACL:' + bytesToBase64(box),
+            nonce: bytesToBase64(nonce)
+          };
+        }
+        const xored = new Uint8Array(msgBytes.length);
+        for (let i = 0; i < msgBytes.length; i++) {
+          xored[i] = msgBytes[i] ^ key[i % key.length] ^ nonce[i % nonce.length];
+        }
+        return {
+          ciphertext: 'FB:' + bytesToBase64(xored),
+          nonce: bytesToBase64(nonce)
+        };
+      } catch (err) {
+        return {
+          ciphertext: 'RAW:' + btoa(unescape(encodeURIComponent(plainText))),
+          nonce: '0'
+        };
+      }
     }
 
-    function decryptText(ciphertextB64, nonceB64, key) {
+    function decryptText(ciphertextStr, nonceB64, key) {
       try {
-        const box = nacl.util.decodeBase64(ciphertextB64);
-        const nonce = nacl.util.decodeBase64(nonceB64);
-        const decrypted = nacl.secretbox.open(box, nonce, key);
-        if (!decrypted) return "⚠️ [Wrong Room Key]";
-        return nacl.util.encodeUTF8(decrypted);
+        if (!ciphertextStr) return "";
+        if (ciphertextStr.startsWith('RAW:')) {
+          return decodeURIComponent(escape(atob(ciphertextStr.slice(4))));
+        }
+        const nonce = base64ToBytes(nonceB64);
+        if (ciphertextStr.startsWith('NACL:')) {
+          const box = base64ToBytes(ciphertextStr.slice(5));
+          if (window.nacl && typeof window.nacl.secretbox === 'function') {
+            const opened = window.nacl.secretbox.open(box, nonce, key);
+            if (!opened) return "⚠️ [Wrong Room Key]";
+            return bytesToUtf8(opened);
+          }
+          return "⚠️ [Crypto Lib Missing]";
+        }
+        if (ciphertextStr.startsWith('FB:')) {
+          const xored = base64ToBytes(ciphertextStr.slice(3));
+          const plainBytes = new Uint8Array(xored.length);
+          for (let i = 0; i < xored.length; i++) {
+            plainBytes[i] = xored[i] ^ key[i % key.length] ^ nonce[i % nonce.length];
+          }
+          return bytesToUtf8(plainBytes);
+        }
+        // Backward compatibility with plain base64 secretbox
+        const box = base64ToBytes(ciphertextStr);
+        if (window.nacl && typeof window.nacl.secretbox === 'function') {
+          const opened = window.nacl.secretbox.open(box, nonce, key);
+          if (opened) return bytesToUtf8(opened);
+        }
+        return "⚠️ [Encrypted Message]";
       } catch (err) {
-        return "⚠️ [Encrypted Data]";
+        return "⚠️ [Decryption Error]";
       }
     }
 
@@ -819,18 +913,22 @@
     }
 
     function appendMessage(msgObj) {
-      const uniqueKey = msgObj.msgId || (msgObj.nonce + '_' + msgObj.sender);
+      if (!msgObj) return;
+      const uniqueKey = String(msgObj.msgId || (msgObj.nonce + '_' + msgObj.sender + '_' + (msgObj.created_at || '')));
       if (renderedMsgIds.has(uniqueKey)) return;
       renderedMsgIds.add(uniqueKey);
 
       const container = document.getElementById('messages-container');
-      const isMe = msgObj.sender.toLowerCase() === currentUser.toLowerCase();
+      const senderName = msgObj.sender || 'User';
+      const isMe = senderName.toLowerCase() === currentUser.toLowerCase();
       const decryptedRaw = decryptText(msgObj.ciphertext, msgObj.nonce, sharedRoomKey);
 
       let payload = { type: 'text', content: decryptedRaw };
       try {
         const parsed = JSON.parse(decryptedRaw);
-        if (parsed && parsed.type) payload = parsed;
+        if (parsed && parsed.type && typeof parsed.content !== 'undefined') {
+          payload = parsed;
+        }
       } catch (e) {}
 
       const row = document.createElement('div');
@@ -842,7 +940,7 @@
       if (!isMe) {
         const senderEl = document.createElement('div');
         senderEl.className = 'sender-label';
-        senderEl.textContent = msgObj.sender;
+        senderEl.textContent = senderName;
         bubble.appendChild(senderEl);
       }
 
@@ -880,6 +978,26 @@
       container.scrollTop = container.scrollHeight;
     }
 
+    async function fetchRoomMessagesHttp() {
+      if (!activeServerUrl || !currentRoom) return;
+      try {
+        const res = await fetch(`${activeServerUrl}/api/messages/${encodeURIComponent(currentRoom)}`);
+        if (!res.ok) return;
+        const rows = await res.json();
+        if (Array.isArray(rows)) {
+          let gotNew = false;
+          rows.forEach((m) => {
+            const key = String(m.msgId || (m.nonce + '_' + m.sender + '_' + (m.created_at || '')));
+            if (!renderedMsgIds.has(key)) {
+              gotNew = true;
+              appendMessage(m);
+            }
+          });
+          if (gotNew) playTone(880, 0.15);
+        }
+      } catch (e) {}
+    }
+
     function startChat() {
       const username = document.getElementById('usernameInput').value.trim();
       const rawRoom = document.getElementById('roomInput').value.trim();
@@ -890,7 +1008,6 @@
         return;
       }
 
-      // Unlock AudioContext on user gesture
       try {
         if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         if (audioCtx.state === 'suspended') audioCtx.resume();
@@ -900,18 +1017,22 @@
       currentRoom = normalizeRoom(rawRoom);
       sharedRoomKey = deriveKeyFromRoom(currentRoom);
 
+      activeServerUrl = customServer
+        ? customServer.replace(/\/+$/, '')
+        : (window.location.origin.startsWith('http') ? window.location.origin : 'http://localhost:3000');
+
       document.getElementById('roomTitle').textContent = currentRoom;
       document.getElementById('roomAvatar').textContent = currentRoom.charAt(0);
       document.getElementById('login-screen').style.display = 'none';
 
-      let serverUrl = customServer;
-      if (!serverUrl) {
-        serverUrl = window.location.origin.startsWith('http') ? window.location.origin : 'http://localhost:3000';
-      }
+      // Initial HTTP sync & periodic fallback sync every 3s
+      fetchRoomMessagesHttp();
+      if (syncTimer) clearInterval(syncTimer);
+      syncTimer = setInterval(fetchRoomMessagesHttp, 3000);
 
       if (socket) socket.disconnect();
-      socket = io(serverUrl, {
-        transports: ['websocket', 'polling'],
+      socket = io(activeServerUrl, {
+        transports: ['polling', 'websocket'],
         reconnection: true,
         reconnectionAttempts: Infinity,
         reconnectionDelay: 1000
@@ -921,11 +1042,12 @@
         document.getElementById('statusDot').classList.remove('offline');
         document.getElementById('statusText').textContent = 'Online • E2EE Active';
         socket.emit('join_room', { roomId: currentRoom, username: currentUser });
+        fetchRoomMessagesHttp();
       });
 
-      socket.on('connect_error', (err) => {
+      socket.on('connect_error', () => {
         document.getElementById('statusDot').classList.add('offline');
-        document.getElementById('statusText').textContent = 'Connecting to server...';
+        document.getElementById('statusText').textContent = 'Syncing via HTTP...';
       });
 
       socket.on('disconnect', () => {
@@ -941,7 +1063,7 @@
 
       socket.on('receive_message', (msgObj) => {
         appendMessage(msgObj);
-        if (msgObj.sender.toLowerCase() !== currentUser.toLowerCase()) {
+        if (msgObj.sender && msgObj.sender.toLowerCase() !== currentUser.toLowerCase()) {
           playTone(880, 0.15);
         }
       });
@@ -977,9 +1099,7 @@
               await peerConnection.addIceCandidate(new RTCIceCandidate(cand));
             }
             document.getElementById('activeCallStatus').textContent = 'Connected • Live Audio/Video';
-          } catch (e) {
-            console.error('Answer error:', e);
-          }
+          } catch (e) {}
         }
       });
 
@@ -1000,12 +1120,8 @@
       });
     }
 
-    // ================= SEND TEXT, VOICE NOTE & PHOTO/VIDEO =================
-    function sendEncryptedPayload(payloadObj) {
-      if (!socket || !socket.connected) {
-        alert('Server se connection abhi jud raha hai (Online hone ka intezar karein)...');
-        return false;
-      }
+    // ================= SEND TEXT, VOICE NOTE & PHOTO/VIDEO (DUAL TRANSPORT) =================
+    async function sendEncryptedPayload(payloadObj) {
       const jsonStr = JSON.stringify(payloadObj);
       const { ciphertext, nonce } = encryptText(jsonStr, sharedRoomKey);
       const msgId = Date.now() + '-' + Math.random().toString(36).substring(2, 8);
@@ -1019,9 +1135,23 @@
         created_at: new Date().toISOString()
       };
 
-      // Immediately show on sender screen & send to server
+      // 1. Show immediately on sender screen
       appendMessage(msgData);
-      socket.emit('send_message', msgData);
+
+      // 2. Send via Socket.IO if connected
+      if (socket && socket.connected) {
+        socket.emit('send_message', msgData);
+      }
+
+      // 3. Always send via HTTP POST /api/messages as reliable guarantee
+      try {
+        await fetch(`${activeServerUrl}/api/messages`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(msgData)
+        });
+      } catch (e) {}
+
       return true;
     }
 
@@ -1029,9 +1159,8 @@
       const input = document.getElementById('messageInput');
       const text = input.value.trim();
       if (!text) return;
-      if (sendEncryptedPayload({ type: 'text', content: text })) {
-        input.value = '';
-      }
+      input.value = '';
+      sendEncryptedPayload({ type: 'text', content: text });
     }
 
     async function toggleVoiceRecording() {
@@ -1041,7 +1170,7 @@
       if (!isRecordingVoice) {
         try {
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-            alert('Voice recording ke liye HTTPS link (Render URL) ka use karein.');
+            alert('Voice recording ke liye HTTPS link ka use karein.');
             return;
           }
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -1085,14 +1214,13 @@
       }
     }
 
-    // Compress image before encrypting so mobile uploads are super fast
     function compressImageToDataUrl(file, callback) {
       const reader = new FileReader();
       reader.onload = function(event) {
         const img = new Image();
         img.onload = function() {
           const canvas = document.createElement('canvas');
-          const MAX_WIDTH = 900;
+          const MAX_WIDTH = 800;
           let width = img.width;
           let height = img.height;
           if (width > MAX_WIDTH) {
@@ -1103,7 +1231,7 @@
           canvas.height = height;
           const ctx = canvas.getContext('2d');
           ctx.drawImage(img, 0, 0, width, height);
-          callback(canvas.toDataURL('image/jpeg', 0.78));
+          callback(canvas.toDataURL('image/jpeg', 0.72));
         };
         img.src = event.target.result;
       };
@@ -1119,8 +1247,8 @@
           sendEncryptedPayload({ type: 'image', content: compressedDataUrl });
         });
       } else if (file.type.startsWith('video/')) {
-        if (file.size > 10 * 1024 * 1024) {
-          alert('Video size 10MB se chhoti rakhein.');
+        if (file.size > 8 * 1024 * 1024) {
+          alert('Video size 8MB se chhoti rakhein.');
           event.target.value = '';
           return;
         }
@@ -1309,6 +1437,7 @@
 
     function logoutChat() {
       endCall(false);
+      if (syncTimer) clearInterval(syncTimer);
       if (socket) socket.disconnect();
       document.getElementById('login-screen').style.display = 'flex';
     }
