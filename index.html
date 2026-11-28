@@ -651,14 +651,6 @@
           </div>
         </div>
 
-        <div class="input-box">
-          <label>Server URL (Optional)</label>
-          <div class="input-wrapper">
-            <span>🌐</span>
-            <input type="text" id="serverInput" placeholder="Auto-connect (ya Render URL dalein)" />
-          </div>
-        </div>
-
         <button class="btn-login" id="loginBtn" onclick="startChat()">Enter Private Room →</button>
 
         <div class="feature-pills">
@@ -698,7 +690,7 @@
       <div class="call-controls">
         <button class="call-btn btn-mute" id="muteBtn" onclick="toggleMute()">🎤</button>
         <button class="call-btn btn-mute" id="camBtn" onclick="toggleCamera()">📷</button>
-        <button class="call-btn btn-end" onclick="endCall(true)">📵</button>
+        <button class="call-btn btn-end" onclick="endCall(true)">❌</button>
       </div>
     </div>
 
@@ -1039,7 +1031,8 @@
     function startChat() {
       const username = document.getElementById('usernameInput').value.trim();
       const rawRoom = document.getElementById('roomInput').value.trim();
-      const customServer = document.getElementById('serverInput').value.trim();
+      const serverEl = document.getElementById('serverInput');
+      const customServer = serverEl ? serverEl.value.trim() : '';
 
       if (!username || !rawRoom) {
         alert('Kripya apna Naam aur Secret Room Code dono bharein!');
@@ -1078,7 +1071,7 @@
 
       socket.on('connect', () => {
         document.getElementById('statusDot').classList.remove('offline');
-        document.getElementById('statusText').textContent = 'Online • E2EE Active';
+        document.getElementById('statusText').textContent = 'Online • Active';
         socket.emit('join_room', { roomId: currentRoom, username: currentUser });
         fetchRoomMessagesHttp();
       });
