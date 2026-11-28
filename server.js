@@ -10,12 +10,14 @@ const cors = require('cors');
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: '15mb' }));
+app.use(express.json({ limit: '25mb' }));
 app.use(express.static(__dirname));
 
 const server = http.createServer(app);
 const io = new Server(server, {
-  maxHttpBufferSize: 15e6,
+  maxHttpBufferSize: 25e6,
+  pingTimeout: 60000,
+  pingInterval: 25000,
   cors: {
     origin: '*',
     methods: ['GET', 'POST']
@@ -53,8 +55,7 @@ app.get('/api/health', (req, res) => {
   res.json({
     status: 'OK',
     app: 'SecureChat Ultra Pro',
-    author: 'Made by Suraj',
-    features: ['E2EE Text', 'E2EE Voice Notes', 'E2EE Photo/Video', 'WebRTC Calls']
+    author: 'Made by Suraj'
   });
 });
 
@@ -63,18 +64,19 @@ io.on('connection', (socket) => {
 
   socket.on('join_room', async ({ roomId, username }) => {
     if (!roomId) return;
-    socket.join(roomId);
-    console.log(`👤 ${username} joined ${roomId}`);
+    const cleanRoom = roomId.trim().toUpperCase();
+    socket.join(cleanRoom);
+    console.log(`👤 ${username} joined ${cleanRoom}`);
 
     try {
       if (pool) {
         const result = await pool.query(
           'SELECT sender, ciphertext, nonce, created_at FROM encrypted_messages WHERE room_id = $1 ORDER BY id ASC LIMIT 100',
-          [roomId]
+          [cleanRoom]
         );
         socket.emit('load_history', result.rows);
       } else {
-        socket.emit('load_history', memoryMessages[roomId] || []);
+        socket.emit('load_history', memoryMessages[cleanRoom] || []);
       }
     } catch (err) {
       console.error('History load error:', err.message);
@@ -82,53 +84,55 @@ io.on('connection', (socket) => {
   });
 
   socket.on('send_message', async (data) => {
-    const { roomId, sender, ciphertext, nonce } = data;
+    const { msgId, roomId, sender, ciphertext, nonce, created_at } = data;
     if (!roomId || !sender || !ciphertext || !nonce) return;
 
+    const cleanRoom = roomId.trim().toUpperCase();
     const msgPayload = {
-      roomId,
+      msgId: msgId || Date.now().toString(),
+      roomId: cleanRoom,
       sender,
       ciphertext,
       nonce,
-      created_at: new Date().toISOString()
+      created_at: created_at || new Date().toISOString()
     };
 
     try {
       if (pool) {
         await pool.query(
           'INSERT INTO encrypted_messages (room_id, sender, ciphertext, nonce) VALUES ($1, $2, $3, $4)',
-          [roomId, sender, ciphertext, nonce]
+          [cleanRoom, sender, ciphertext, nonce]
         );
       } else {
-        if (!memoryMessages[roomId]) memoryMessages[roomId] = [];
-        memoryMessages[roomId].push(msgPayload);
-        if (memoryMessages[roomId].length > 100) memoryMessages[roomId].shift();
+        if (!memoryMessages[cleanRoom]) memoryMessages[cleanRoom] = [];
+        memoryMessages[cleanRoom].push(msgPayload);
+        if (memoryMessages[cleanRoom].length > 100) memoryMessages[cleanRoom].shift();
       }
 
-      io.to(roomId).emit('receive_message', msgPayload);
+      socket.to(cleanRoom).emit('receive_message', msgPayload);
     } catch (err) {
       console.error('Save error:', err.message);
     }
   });
 
   socket.on('typing', ({ roomId, username }) => {
-    if (roomId) socket.to(roomId).emit('user_typing', { username });
+    if (roomId) socket.to(roomId.trim().toUpperCase()).emit('user_typing', { username });
   });
 
   socket.on('call_offer', (data) => {
-    if (data.roomId) socket.to(data.roomId).emit('call_offer', data);
+    if (data.roomId) socket.to(data.roomId.trim().toUpperCase()).emit('call_offer', data);
   });
 
   socket.on('call_answer', (data) => {
-    if (data.roomId) socket.to(data.roomId).emit('call_answer', data);
+    if (data.roomId) socket.to(data.roomId.trim().toUpperCase()).emit('call_answer', data);
   });
 
   socket.on('ice_candidate', (data) => {
-    if (data.roomId) socket.to(data.roomId).emit('ice_candidate', data);
+    if (data.roomId) socket.to(data.roomId.trim().toUpperCase()).emit('ice_candidate', data);
   });
 
   socket.on('call_ended', (data) => {
-    if (data.roomId) socket.to(data.roomId).emit('call_ended');
+    if (data.roomId) socket.to(data.roomId.trim().toUpperCase()).emit('call_ended');
   });
 
   socket.on('disconnect', () => {

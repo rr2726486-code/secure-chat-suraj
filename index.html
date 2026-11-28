@@ -384,6 +384,8 @@
       display: flex;
       align-items: center;
       gap: 7px;
+      position: relative;
+      z-index: 20;
     }
 
     .attach-btn {
@@ -440,8 +442,8 @@
     }
 
     .send-btn {
-      width: 42px;
-      height: 42px;
+      width: 44px;
+      height: 44px;
       border-radius: 50%;
       background: var(--accent);
       color: #fff;
@@ -451,6 +453,12 @@
       justify-content: center;
       cursor: pointer;
       flex-shrink: 0;
+      touch-action: manipulation;
+    }
+
+    .send-btn:active {
+      transform: scale(0.92);
+      background: var(--primary);
     }
 
     .footer-credit {
@@ -502,6 +510,18 @@
       border: 2px solid var(--neon-green);
       background: #000;
       z-index: 5;
+    }
+
+    .audio-avatar-pulse {
+      width: 110px;
+      height: 110px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #25d366, #128c7e);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-size: 46px;
+      box-shadow: 0 0 0 18px rgba(37, 211, 102, 0.15);
     }
 
     .call-info-banner {
@@ -603,7 +623,7 @@
           </div>
         </div>
 
-        <button class="btn-login" onclick="startChat()">Enter Private Room →</button>
+        <button class="btn-login" id="loginBtn" onclick="startChat()">Enter Private Room →</button>
 
         <div class="feature-pills">
           <span class="pill">🔒 E2EE Chat</span>
@@ -635,6 +655,7 @@
           <h3 id="activeCallPeer">Connected</h3>
           <p id="activeCallStatus">Connecting encrypted stream...</p>
         </div>
+        <div class="audio-avatar-pulse" id="audioCallAvatar">📞</div>
         <video id="remoteVideo" autoplay playsinline></video>
         <video id="localVideo" autoplay muted playsinline></video>
       </div>
@@ -678,10 +699,10 @@
     <!-- Input Box + Media + Voice Note Recorder -->
     <div class="chat-input-bar">
       <input type="file" id="mediaInput" accept="image/*,video/*" style="display: none;" onchange="handleMediaUpload(event)" />
-      <button class="attach-btn" onclick="document.getElementById('mediaInput').click()" title="Send Photo or Video">📎</button>
-      <input type="text" id="messageInput" placeholder="Message likhein..." oninput="handleTyping()" onkeypress="if(event.key==='Enter') sendMessage()" />
-      <button class="mic-btn" id="voiceRecBtn" onclick="toggleVoiceRecording()" title="Record Voice Note">🎙️</button>
-      <button class="send-btn" onclick="sendMessage()" title="Send">
+      <button type="button" class="attach-btn" onclick="document.getElementById('mediaInput').click()" title="Send Photo or Video">📎</button>
+      <input type="text" id="messageInput" placeholder="Message likhein..." oninput="handleTyping()" onkeydown="if(event.key==='Enter'){event.preventDefault();sendMessage();}" />
+      <button type="button" class="mic-btn" id="voiceRecBtn" onclick="toggleVoiceRecording()" title="Record Voice Note">🎙️</button>
+      <button type="button" class="send-btn" id="sendMsgBtn" onclick="sendMessage()" title="Send">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
           <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/>
         </svg>
@@ -696,6 +717,7 @@
     let currentRoom = '';
     let sharedRoomKey = null;
     let typingTimeout = null;
+    const renderedMsgIds = new Set();
 
     let mediaRecorder = null;
     let audioChunks = [];
@@ -704,9 +726,11 @@
     let ringtoneInterval = null;
     let audioCtx = null;
 
+    // WebRTC State
     let peerConnection = null;
     let localStream = null;
     let incomingOfferData = null;
+    let pendingIceCandidates = [];
     let isVideoCall = true;
     let isMuted = false;
     let isCamOff = false;
@@ -714,18 +738,23 @@
     const rtcConfig = {
       iceServers: [
         { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' }
-      ]
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' },
+        { urls: 'stun:stun.ekiga.net' },
+        { urls: 'stun:stun.ideasip.com' }
+      ],
+      iceCandidatePoolSize: 10
     };
 
     function playTone(freq, duration) {
       try {
         if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
         const osc = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
         osc.type = 'sine';
         osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-        gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.18, audioCtx.currentTime);
         gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
         osc.connect(gain);
         gain.connect(audioCtx.destination);
@@ -741,7 +770,7 @@
       ringtoneInterval = setInterval(() => {
         playTone(523.25, 0.35);
         setTimeout(() => playTone(659.25, 0.45), 350);
-      }, 2200);
+      }, 2000);
     }
 
     function stopRingtone() {
@@ -751,9 +780,13 @@
       }
     }
 
+    function normalizeRoom(roomCode) {
+      return roomCode.trim().toUpperCase();
+    }
+
     function deriveKeyFromRoom(roomCode) {
       const encoder = new TextEncoder();
-      const data = encoder.encode(roomCode.trim().toLowerCase());
+      const data = encoder.encode(normalizeRoom(roomCode));
       const hash = nacl.hash(data);
       return hash.slice(0, 32);
     }
@@ -786,8 +819,12 @@
     }
 
     function appendMessage(msgObj) {
+      const uniqueKey = msgObj.msgId || (msgObj.nonce + '_' + msgObj.sender);
+      if (renderedMsgIds.has(uniqueKey)) return;
+      renderedMsgIds.add(uniqueKey);
+
       const container = document.getElementById('messages-container');
-      const isMe = msgObj.sender === currentUser;
+      const isMe = msgObj.sender.toLowerCase() === currentUser.toLowerCase();
       const decryptedRaw = decryptText(msgObj.ciphertext, msgObj.nonce, sharedRoomKey);
 
       let payload = { type: 'text', content: decryptedRaw };
@@ -818,6 +855,7 @@
         const vid = document.createElement('video');
         vid.src = payload.content;
         vid.controls = true;
+        vid.playsInline = true;
         vid.className = 'chat-media';
         bubble.appendChild(vid);
       } else if (payload.type === 'audio') {
@@ -834,7 +872,7 @@
 
       const footer = document.createElement('div');
       footer.className = 'msg-footer';
-      footer.innerHTML = `<span>${formatTime(msgObj.created_at)}</span> <span>🔒</span>`;
+      footer.innerHTML = `<span>${formatTime(msgObj.created_at)}</span> <span>🔒✓</span>`;
       bubble.appendChild(footer);
 
       row.appendChild(bubble);
@@ -844,29 +882,50 @@
 
     function startChat() {
       const username = document.getElementById('usernameInput').value.trim();
-      const room = document.getElementById('roomInput').value.trim();
+      const rawRoom = document.getElementById('roomInput').value.trim();
       const customServer = document.getElementById('serverInput').value.trim();
 
-      if (!username || !room) {
+      if (!username || !rawRoom) {
         alert('Kripya apna Naam aur Secret Room Code dono bharein!');
         return;
       }
 
-      currentUser = username;
-      currentRoom = room;
-      sharedRoomKey = deriveKeyFromRoom(room);
+      // Unlock AudioContext on user gesture
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+      } catch (e) {}
 
-      document.getElementById('roomTitle').textContent = room;
-      document.getElementById('roomAvatar').textContent = room.charAt(0).toUpperCase();
+      currentUser = username;
+      currentRoom = normalizeRoom(rawRoom);
+      sharedRoomKey = deriveKeyFromRoom(currentRoom);
+
+      document.getElementById('roomTitle').textContent = currentRoom;
+      document.getElementById('roomAvatar').textContent = currentRoom.charAt(0);
       document.getElementById('login-screen').style.display = 'none';
 
-      const serverUrl = customServer || (window.location.origin.startsWith('http') ? window.location.origin : 'http://localhost:3000');
-      socket = io(serverUrl);
+      let serverUrl = customServer;
+      if (!serverUrl) {
+        serverUrl = window.location.origin.startsWith('http') ? window.location.origin : 'http://localhost:3000';
+      }
+
+      if (socket) socket.disconnect();
+      socket = io(serverUrl, {
+        transports: ['websocket', 'polling'],
+        reconnection: true,
+        reconnectionAttempts: Infinity,
+        reconnectionDelay: 1000
+      });
 
       socket.on('connect', () => {
         document.getElementById('statusDot').classList.remove('offline');
         document.getElementById('statusText').textContent = 'Online • E2EE Active';
         socket.emit('join_room', { roomId: currentRoom, username: currentUser });
+      });
+
+      socket.on('connect_error', (err) => {
+        document.getElementById('statusDot').classList.add('offline');
+        document.getElementById('statusText').textContent = 'Connecting to server...';
       });
 
       socket.on('disconnect', () => {
@@ -875,20 +934,20 @@
       });
 
       socket.on('load_history', (history) => {
-        const container = document.getElementById('messages-container');
-        container.innerHTML = '';
-        history.forEach(appendMessage);
+        if (Array.isArray(history)) {
+          history.forEach(appendMessage);
+        }
       });
 
       socket.on('receive_message', (msgObj) => {
         appendMessage(msgObj);
-        if (msgObj.sender !== currentUser) {
+        if (msgObj.sender.toLowerCase() !== currentUser.toLowerCase()) {
           playTone(880, 0.15);
         }
       });
 
       socket.on('user_typing', (data) => {
-        if (data.username !== currentUser) {
+        if (data.username && data.username.toLowerCase() !== currentUser.toLowerCase()) {
           document.getElementById('typing-indicator').textContent = `${data.username} typing...`;
           clearTimeout(typingTimeout);
           typingTimeout = setTimeout(() => {
@@ -897,9 +956,11 @@
         }
       });
 
+      // ================= WEBRTC CALL SIGNALING EVENTS =================
       socket.on('call_offer', (data) => {
-        if (data.from === currentUser) return;
+        if (data.from && data.from.toLowerCase() === currentUser.toLowerCase()) return;
         incomingOfferData = data;
+        pendingIceCandidates = [];
         document.getElementById('callerNameText').textContent = `${data.from} is calling...`;
         document.getElementById('callTypeText').textContent = data.isVideo ? '📹 Encrypted Video Call' : '📞 Encrypted Audio Call';
         document.getElementById('incoming-call-modal').style.display = 'flex';
@@ -909,16 +970,27 @@
       socket.on('call_answer', async (data) => {
         stopRingtone();
         if (peerConnection && data.answer) {
-          await peerConnection.setRemoteDescription(new RTCSessionDescription(data.answer));
-          document.getElementById('activeCallStatus').textContent = 'Connected • End-to-End Encrypted';
+          try {
+            await peerConnection.setRemoteDescription(new RTCSessionDescription(data.answer));
+            while (pendingIceCandidates.length > 0) {
+              const cand = pendingIceCandidates.shift();
+              await peerConnection.addIceCandidate(new RTCIceCandidate(cand));
+            }
+            document.getElementById('activeCallStatus').textContent = 'Connected • Live Audio/Video';
+          } catch (e) {
+            console.error('Answer error:', e);
+          }
         }
       });
 
       socket.on('ice_candidate', async (data) => {
-        if (peerConnection && data.candidate) {
+        if (!data.candidate) return;
+        if (peerConnection && peerConnection.remoteDescription && peerConnection.remoteDescription.type) {
           try {
             await peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate));
           } catch (e) {}
+        } else {
+          pendingIceCandidates.push(data.candidate);
         }
       });
 
@@ -928,24 +1000,38 @@
       });
     }
 
+    // ================= SEND TEXT, VOICE NOTE & PHOTO/VIDEO =================
     function sendEncryptedPayload(payloadObj) {
-      if (!socket) return;
+      if (!socket || !socket.connected) {
+        alert('Server se connection abhi jud raha hai (Online hone ka intezar karein)...');
+        return false;
+      }
       const jsonStr = JSON.stringify(payloadObj);
       const { ciphertext, nonce } = encryptText(jsonStr, sharedRoomKey);
-      socket.emit('send_message', {
+      const msgId = Date.now() + '-' + Math.random().toString(36).substring(2, 8);
+
+      const msgData = {
+        msgId,
         roomId: currentRoom,
         sender: currentUser,
         ciphertext,
-        nonce
-      });
+        nonce,
+        created_at: new Date().toISOString()
+      };
+
+      // Immediately show on sender screen & send to server
+      appendMessage(msgData);
+      socket.emit('send_message', msgData);
+      return true;
     }
 
     function sendMessage() {
       const input = document.getElementById('messageInput');
       const text = input.value.trim();
       if (!text) return;
-      sendEncryptedPayload({ type: 'text', content: text });
-      input.value = '';
+      if (sendEncryptedPayload({ type: 'text', content: text })) {
+        input.value = '';
+      }
     }
 
     async function toggleVoiceRecording() {
@@ -954,16 +1040,21 @@
 
       if (!isRecordingVoice) {
         try {
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            alert('Voice recording ke liye HTTPS link (Render URL) ka use karein.');
+            return;
+          }
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          mediaRecorder = new MediaRecorder(stream);
+          const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+          mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
           audioChunks = [];
 
           mediaRecorder.ondataavailable = (e) => {
-            if (e.data.size > 0) audioChunks.push(e.data);
+            if (e.data && e.data.size > 0) audioChunks.push(e.data);
           };
 
           mediaRecorder.onstop = () => {
-            const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+            const audioBlob = new Blob(audioChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
             const reader = new FileReader();
             reader.onload = function(e) {
               sendEncryptedPayload({
@@ -979,12 +1070,14 @@
           isRecordingVoice = true;
           micBtn.classList.add('recording');
           micBtn.textContent = '⏹️';
-          msgInput.placeholder = 'Recording voice... tap ⏹️ to send';
+          msgInput.placeholder = 'Recording... tap ⏹️ to send';
         } catch (err) {
-          alert('Microphone permission allow karein: ' + err.message);
+          alert('Mic permission allow karein: ' + err.message);
         }
       } else {
-        mediaRecorder.stop();
+        if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+          mediaRecorder.stop();
+        }
         isRecordingVoice = false;
         micBtn.classList.remove('recording');
         micBtn.textContent = '🎙️';
@@ -992,55 +1085,120 @@
       }
     }
 
+    // Compress image before encrypting so mobile uploads are super fast
+    function compressImageToDataUrl(file, callback) {
+      const reader = new FileReader();
+      reader.onload = function(event) {
+        const img = new Image();
+        img.onload = function() {
+          const canvas = document.createElement('canvas');
+          const MAX_WIDTH = 900;
+          let width = img.width;
+          let height = img.height;
+          if (width > MAX_WIDTH) {
+            height = Math.round((height * MAX_WIDTH) / width);
+            width = MAX_WIDTH;
+          }
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, width, height);
+          callback(canvas.toDataURL('image/jpeg', 0.78));
+        };
+        img.src = event.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
     function handleMediaUpload(event) {
       const file = event.target.files[0];
       if (!file) return;
 
-      if (file.size > 8 * 1024 * 1024) {
-        alert('File size 8MB se chhoti rakhein taaki fast encrypt ho sake.');
-        return;
-      }
-
-      const reader = new FileReader();
-      reader.onload = function(e) {
-        const isVideo = file.type.startsWith('video/');
-        sendEncryptedPayload({
-          type: isVideo ? 'video' : 'image',
-          content: e.target.result
+      if (file.type.startsWith('image/')) {
+        compressImageToDataUrl(file, (compressedDataUrl) => {
+          sendEncryptedPayload({ type: 'image', content: compressedDataUrl });
         });
-      };
-      reader.readAsDataURL(file);
+      } else if (file.type.startsWith('video/')) {
+        if (file.size > 10 * 1024 * 1024) {
+          alert('Video size 10MB se chhoti rakhein.');
+          event.target.value = '';
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = function(e) {
+          sendEncryptedPayload({ type: 'video', content: e.target.result });
+        };
+        reader.readAsDataURL(file);
+      }
       event.target.value = '';
     }
 
     function handleTyping() {
-      if (socket && currentRoom) {
+      if (socket && socket.connected && currentRoom) {
         socket.emit('typing', { roomId: currentRoom, username: currentUser });
       }
     }
 
+    // ================= AUDIO & VIDEO CALL FUNCTIONS =================
     async function setupMediaAndPeer(videoEnabled) {
       isVideoCall = videoEnabled;
       document.getElementById('call-overlay').style.display = 'flex';
       document.getElementById('localVideo').style.display = videoEnabled ? 'block' : 'none';
+      document.getElementById('remoteVideo').style.display = videoEnabled ? 'block' : 'none';
+      document.getElementById('audioCallAvatar').style.display = videoEnabled ? 'none' : 'flex';
       document.getElementById('camBtn').style.display = videoEnabled ? 'flex' : 'none';
 
-      localStream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: videoEnabled
-      });
-      document.getElementById('localVideo').srcObject = localStream;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('Calls sirf HTTPS link par kaam karti hain.');
+      }
+
+      const constraints = {
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        },
+        video: videoEnabled ? { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } : false
+      };
+
+      localStream = await navigator.mediaDevices.getUserMedia(constraints);
+      const localVid = document.getElementById('localVideo');
+      localVid.srcObject = localStream;
+      localVid.muted = true;
+      localVid.play().catch(() => {});
 
       peerConnection = new RTCPeerConnection(rtcConfig);
-      localStream.getTracks().forEach(track => peerConnection.addTrack(track, localStream));
+
+      localStream.getTracks().forEach(track => {
+        peerConnection.addTrack(track, localStream);
+      });
 
       peerConnection.ontrack = (event) => {
-        document.getElementById('remoteVideo').srcObject = event.streams[0];
+        const remoteVid = document.getElementById('remoteVideo');
+        if (event.streams && event.streams[0]) {
+          remoteVid.srcObject = event.streams[0];
+        } else {
+          if (!remoteVid.srcObject) remoteVid.srcObject = new MediaStream();
+          remoteVid.srcObject.addTrack(event.track);
+        }
+        remoteVid.muted = false;
+        remoteVid.volume = 1.0;
+        remoteVid.play().catch(() => {});
         document.getElementById('activeCallStatus').textContent = 'Connected • Live';
       };
 
+      peerConnection.oniceconnectionstatechange = () => {
+        if (!peerConnection) return;
+        const state = peerConnection.iceConnectionState;
+        if (state === 'connected' || state === 'completed') {
+          document.getElementById('activeCallStatus').textContent = 'Connected • HD Encrypted';
+        } else if (state === 'failed' || state === 'disconnected') {
+          document.getElementById('activeCallStatus').textContent = 'Network weak, reconnecting...';
+        }
+      };
+
       peerConnection.onicecandidate = (event) => {
-        if (event.candidate) {
+        if (event.candidate && socket) {
           socket.emit('ice_candidate', {
             roomId: currentRoom,
             candidate: event.candidate
@@ -1050,12 +1208,20 @@
     }
 
     async function initiateCall(videoEnabled) {
+      if (!socket || !socket.connected) {
+        alert('Pehle server se connect hone dein.');
+        return;
+      }
+      pendingIceCandidates = [];
       try {
         document.getElementById('activeCallPeer').textContent = currentRoom;
         document.getElementById('activeCallStatus').textContent = videoEnabled ? 'Video Calling...' : 'Audio Calling...';
         await setupMediaAndPeer(videoEnabled);
 
-        const offer = await peerConnection.createOffer();
+        const offer = await peerConnection.createOffer({
+          offerToReceiveAudio: true,
+          offerToReceiveVideo: videoEnabled
+        });
         await peerConnection.setLocalDescription(offer);
 
         socket.emit('call_offer', {
@@ -1065,7 +1231,7 @@
           offer: offer
         });
       } catch (err) {
-        alert('Camera/Microphone permission allow karein: ' + err.message);
+        alert('Camera/Mic error: ' + err.message);
         endCall(false);
       }
     }
@@ -1081,6 +1247,11 @@
         await setupMediaAndPeer(incomingOfferData.isVideo);
         await peerConnection.setRemoteDescription(new RTCSessionDescription(incomingOfferData.offer));
 
+        while (pendingIceCandidates.length > 0) {
+          const cand = pendingIceCandidates.shift();
+          await peerConnection.addIceCandidate(new RTCIceCandidate(cand));
+        }
+
         const answer = await peerConnection.createAnswer();
         await peerConnection.setLocalDescription(answer);
 
@@ -1089,7 +1260,7 @@
           answer: answer
         });
       } catch (err) {
-        alert('Call connect karne me error: ' + err.message);
+        alert('Call connect error: ' + err.message);
         endCall(true);
       }
     }
@@ -1098,7 +1269,7 @@
       stopRingtone();
       document.getElementById('incoming-call-modal').style.display = 'none';
       incomingOfferData = null;
-      socket.emit('call_ended', { roomId: currentRoom });
+      if (socket) socket.emit('call_ended', { roomId: currentRoom });
     }
 
     function toggleMute() {
@@ -1128,9 +1299,12 @@
         peerConnection.close();
         peerConnection = null;
       }
+      document.getElementById('remoteVideo').srcObject = null;
+      document.getElementById('localVideo').srcObject = null;
       document.getElementById('call-overlay').style.display = 'none';
       document.getElementById('incoming-call-modal').style.display = 'none';
       incomingOfferData = null;
+      pendingIceCandidates = [];
     }
 
     function logoutChat() {
