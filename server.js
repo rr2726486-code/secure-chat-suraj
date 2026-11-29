@@ -198,7 +198,41 @@ io.on('connection', (socket) => {
   });
 });
 
+
+// ================= BUILT-IN SELF KEEP-ALIVE (PREVENT RENDER SLEEP) =================
+const SELF_PING_INTERVAL_MS = 10 * 60 * 1000; // Every 10 minutes
+function getPublicAppUrl() {
+  if (process.env.RENDER_EXTERNAL_URL) {
+    return process.env.RENDER_EXTERNAL_URL.replace(/\/+$/, '');
+  }
+  if (process.env.APP_URL) {
+    return process.env.APP_URL.replace(/\/+$/, '');
+  }
+  return `http://127.0.0.1:${process.env.PORT || 3000}`;
+}
+
+function startKeepAliveScheduler() {
+  const targetUrl = `${getPublicAppUrl()}/api/health`;
+  const client = targetUrl.startsWith('https://') ? require('https') : require('http');
+
+  setInterval(() => {
+    try {
+      const req = client.get(targetUrl, (res) => {
+        res.resume();
+        console.log(`💓 Keep-alive ping -> ${targetUrl} (Status: ${res.statusCode})`);
+      });
+      req.on('error', (err) => {
+        console.log('💓 Keep-alive local tick:', err.message);
+      });
+      req.setTimeout(15000, () => req.destroy());
+    } catch (e) {
+      console.log('💓 Keep-alive error:', e.message);
+    }
+  }, SELF_PING_INTERVAL_MS);
+}
+
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => {
   console.log(`🚀 SecureChat Ultra Pro running on port ${PORT} | Made by Suraj`);
+  startKeepAliveScheduler();
 });

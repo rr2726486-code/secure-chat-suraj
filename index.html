@@ -690,7 +690,7 @@
       <div class="call-controls">
         <button class="call-btn btn-mute" id="muteBtn" onclick="toggleMute()">🎤</button>
         <button class="call-btn btn-mute" id="camBtn" onclick="toggleCamera()">📷</button>
-        <button class="call-btn btn-end" onclick="endCall(true)">❌</button>
+        <button class="call-btn btn-end" onclick="endCall(true)">📵</button>
       </div>
     </div>
 
@@ -1071,7 +1071,7 @@
 
       socket.on('connect', () => {
         document.getElementById('statusDot').classList.remove('offline');
-        document.getElementById('statusText').textContent = 'Online • Active';
+        document.getElementById('statusText').textContent = 'Online • E2EE Active';
         socket.emit('join_room', { roomId: currentRoom, username: currentUser });
         fetchRoomMessagesHttp();
       });
@@ -1466,7 +1466,15 @@
       pendingIceCandidates = [];
     }
 
-    function logoutChat() {
+    // Client-side background ping every 4 minutes while app is open
+    setInterval(() => {
+      const pingBase = activeServerUrl || (window.location.origin.startsWith('http') ? window.location.origin : '');
+      if (pingBase) {
+        fetch(`${pingBase}/api/health`, { cache: 'no-store' }).catch(() => {});
+      }
+    }, 4 * 60 * 1000);
+
+        function logoutChat() {
       endCall(false);
       if (syncTimer) clearInterval(syncTimer);
       if (socket) socket.disconnect();
